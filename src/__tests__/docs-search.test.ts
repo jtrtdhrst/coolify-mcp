@@ -80,7 +80,12 @@ describe('DocsSearchEngine', () => {
   const okResponse = (body: string) =>
     ({ ok: true, text: async () => body }) as unknown as Response;
   /** A refresh that never resolves: proves searches do not wait on it. */
-  const hangingFetch = () => new Promise<Response>(() => {});
+  const hangingFetch: typeof fetch = (_input, init) =>
+    new Promise<Response>((_resolve, reject) => {
+      const abort = () => reject(new DOMException('request aborted', 'AbortError'));
+      if (init?.signal?.aborted) abort();
+      else init?.signal?.addEventListener('abort', abort, { once: true });
+    });
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
   beforeEach(() => {
@@ -89,9 +94,11 @@ describe('DocsSearchEngine', () => {
 
   afterEach(() => {
     mockFetch.mockRestore();
+    jest.useRealTimers();
   });
 
   it('serves from the bundle immediately, without waiting on the network', async () => {
+    jest.useFakeTimers();
     mockFetch.mockImplementation(hangingFetch);
     const engine = new DocsSearchEngine({ loadBundle });
 
@@ -99,6 +106,7 @@ describe('DocsSearchEngine', () => {
 
     expect(results[0].title).toBe('Installation');
     expect(engine.status()).toMatchObject({ source: 'bundled', bundledAt: bundle.fetched_at });
+    await jest.advanceTimersByTimeAsync(5_000);
   });
 
   it('starts exactly one background refresh, and swaps in the live index when it parses', async () => {
